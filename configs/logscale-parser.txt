@@ -1,0 +1,95 @@
+# CrowdStrike Falcon LogScale Parser Configuration for Zeek JSON Logs
+# 
+# This file contains LogScale query language examples for parsing Zeek JSON data.
+# Copy these queries into LogScale's parser configuration interface.
+
+# Basic Zeek JSON Parser
+# Parse timestamp and set common fields
+@timestamp := parseTimestamp("yyyy-MM-dd'T'HH:mm:ss.SSSSSS'Z'", field=ts)
+| logtype := _path
+| event_source := "zeek"
+| vendor := "zeek"
+| product := "network_security_monitor"
+
+# Connection Log Parser (for _path = "conn")
+# Use this parser for connection logs
+@timestamp := parseTimestamp("yyyy-MM-dd'T'HH:mm:ss.SSSSSS'Z'", field=ts)
+| src_ip := field("id.orig_h")
+| src_port := field("id.orig_p") 
+| dest_ip := field("id.resp_h")
+| dest_port := field("id.resp_p")
+| protocol := proto
+| connection_state := conn_state
+| bytes_sent := orig_bytes
+| bytes_received := resp_bytes
+| session_duration := duration
+| service_name := service
+
+# DNS Log Parser (for _path = "dns")
+# Use this parser for DNS logs
+@timestamp := parseTimestamp("yyyy-MM-dd'T'HH:mm:ss.SSSSSS'Z'", field=ts)
+| src_ip := field("id.orig_h")
+| dest_ip := field("id.resp_h")
+| dns_query := query
+| dns_response_code := rcode_name
+| dns_query_type := qtype_name
+| dns_answers := answers
+| response_time := rtt
+
+# HTTP Log Parser (for _path = "http")
+# Use this parser for HTTP logs
+@timestamp := parseTimestamp("yyyy-MM-dd'T'HH:mm:ss.SSSSSS'Z'", field=ts)
+| src_ip := field("id.orig_h")
+| dest_ip := field("id.resp_h")
+| http_method := method
+| http_host := host
+| http_uri := uri
+| http_status := status_code
+| http_user_agent := user_agent
+| request_size := request_body_len
+| response_size := response_body_len
+
+# SSL/TLS Log Parser (for _path = "ssl")
+# Use this parser for SSL/TLS logs
+@timestamp := parseTimestamp("yyyy-MM-dd'T'HH:mm:ss.SSSSSS'Z'", field=ts)
+| src_ip := field("id.orig_h")
+| dest_ip := field("id.resp_h")
+| ssl_version := version
+| ssl_cipher := cipher
+| ssl_server_name := server_name
+| ssl_subject := subject
+| ssl_issuer := issuer
+
+# Sample Queries for Analysis
+
+# Top protocols by connection count
+_path = "conn" 
+| groupBy([proto, service], function=count())
+| sort(limit=10, by=_count, reverse=true)
+
+# DNS threat hunting for suspicious TLDs
+_path = "dns"
+| regex("query", regex="\.(tk|ml|ga|cf)$", field=suspicious_tld)
+| suspicious_tld = true
+| groupBy([query], function=count())
+
+# HTTP error analysis
+_path = "http"
+| status_code >= 400
+| groupBy([host, status_code], function=count())
+| sort(limit=20, by=_count, reverse=true)
+
+# Large file transfers
+_path = "files"
+| total_bytes > 10000000
+| groupBy([mime_type], function=[count(), sum(total_bytes)])
+
+# Network direction classification
+_path = "conn"
+| case {
+    isPrivateIP(field("id.orig_h")) and isPrivateIP(field("id.resp_h")) | network_direction := "internal";
+    isPrivateIP(field("id.orig_h")) and !isPrivateIP(field("id.resp_h")) | network_direction := "outbound";
+    !isPrivateIP(field("id.orig_h")) and isPrivateIP(field("id.resp_h")) | network_direction := "inbound";
+    * | network_direction := "external";
+}
+| groupBy([network_direction], function=count())

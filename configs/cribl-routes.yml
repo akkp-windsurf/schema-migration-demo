@@ -1,0 +1,126 @@
+# Cribl Stream Routing Configuration for Zeek JSON Logs
+# This file contains sample routing rules for processing Zeek JSON data
+
+routes:
+  - id: zeek_conn_route
+    name: "Zeek Connection Logs"
+    filter: "_path == 'conn'"
+    output: conn_pipeline
+    description: "Route connection logs to dedicated pipeline for enrichment"
+    
+  - id: zeek_dns_route
+    name: "Zeek DNS Logs" 
+    filter: "_path == 'dns'"
+    output: dns_pipeline
+    description: "Route DNS logs for threat intelligence enrichment"
+    
+  - id: zeek_http_route
+    name: "Zeek HTTP Logs"
+    filter: "_path == 'http'"
+    output: http_pipeline
+    description: "Route HTTP logs for URL analysis and PII redaction"
+    
+  - id: zeek_ssl_route
+    name: "Zeek SSL/TLS Logs"
+    filter: "_path == 'ssl'"
+    output: ssl_pipeline
+    description: "Route SSL/TLS logs for certificate analysis"
+    
+  - id: zeek_files_route
+    name: "Zeek File Transfer Logs"
+    filter: "_path == 'files'"
+    output: files_pipeline
+    description: "Route file transfer logs for malware detection"
+    
+  - id: zeek_notice_route
+    name: "Zeek Notice/Alert Logs"
+    filter: "_path == 'notice'"
+    output: notice_pipeline
+    description: "Route Zeek notices and alerts for immediate attention"
+    
+  - id: zeek_x509_route
+    name: "Zeek X.509 Certificate Logs"
+    filter: "_path == 'x509'"
+    output: x509_pipeline
+    description: "Route certificate logs for PKI analysis"
+    
+  - id: zeek_default_route
+    name: "Zeek Default Route"
+    filter: "true"
+    output: zeek_default_pipeline
+    description: "Catch-all route for other Zeek log types"
+
+# Sample Pipeline Configurations
+pipelines:
+  conn_pipeline:
+    functions:
+      - id: geoip_enrichment
+        conf:
+          srcField: "id.orig_h"
+          destField: "src_geo"
+      - id: geoip_enrichment
+        conf:
+          srcField: "id.resp_h" 
+          destField: "dest_geo"
+      - id: eval
+        conf:
+          add:
+            - name: "is_internal"
+              value: "C.Net.isPrivate(C.Net.toNumber(id.orig_h)) && C.Net.isPrivate(C.Net.toNumber(id.resp_h))"
+            - name: "duration_ms"
+              value: "duration * 1000"
+              
+  dns_pipeline:
+    functions:
+      - id: lookup
+        conf:
+          matchField: "query"
+          filename: "threat_intel_domains.csv"
+          outputField: "threat_score"
+      - id: eval
+        conf:
+          add:
+            - name: "query_type"
+              value: "qtype_name || 'UNKNOWN'"
+            - name: "is_suspicious"
+              value: "threat_score > 50"
+              
+  http_pipeline:
+    functions:
+      - id: mask
+        conf:
+          rules:
+            - matchRegex: "/password=([^&]+)/g"
+              replaceExpr: "password=***REDACTED***"
+            - matchRegex: "/ssn=([^&]+)/g"
+              replaceExpr: "ssn=***REDACTED***"
+      - id: eval
+        conf:
+          add:
+            - name: "is_error"
+              value: "status_code >= 400"
+            - name: "response_size_kb"
+              value: "response_body_len / 1024"
+
+# Output Destinations
+outputs:
+  splunk_hec:
+    type: splunk_hec
+    url: "https://splunk.example.com:8088"
+    token: "${SPLUNK_HEC_TOKEN}"
+    defaultIndex: "zeek"
+    defaultSourcetype: "bro:${_path}:json"
+    
+  logscale_http:
+    type: http
+    url: "https://cloud.humio.com/api/v1/ingest/hec"
+    headers:
+      Authorization: "Bearer ${LOGSCALE_TOKEN}"
+    format: json
+    
+  s3_archive:
+    type: s3
+    bucket: "zeek-logs-archive"
+    region: "us-east-1"
+    format: json
+    compress: gzip
